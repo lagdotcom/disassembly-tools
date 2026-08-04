@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal
 
 from dtools.tools import chunk_array
@@ -7,20 +7,31 @@ if TYPE_CHECKING:
     from dtools.context import DisassemblerContext
 
 
+ByteOrder = Literal["big", "little"]
+
+
 @dataclass
 class TypeSpec:
     name: str
     count: int = 1
-    wrap: int = 8
+    wrap: int | None = None
     sub_type: "TypeSpec | None" = None
     terminator: int | None = None
-    endian: Literal["big", "little"] = "big"
+    byte_order: ByteOrder | None = None
+
+    def is_bare(self):
+        return self.count == 1 and self.terminator is None and self.sub_type is None
+
+    def array_wrap(self, n: int):
+        if self.is_bare():
+            return replace(self, count=n)
+        return TypeSpec("array", count=n, sub_type=self)
 
 
 starts_name = "qwertyuiopasdfghjklzxcvbnmQWERTYUIOPASDFGHJKLZXCVBNM"
 decimal_chars = "1234567890"
 hex_chars = decimal_chars + "abcdefABCDEF"
-continues_name = starts_name + decimal_chars
+continues_name = starts_name + decimal_chars + "_"
 printable_chars = continues_name + " *,.'?!"
 
 
@@ -52,7 +63,11 @@ class TypeResolver:
         return False
 
     def err(self, msg: str):
-        return Exception(f"could not parse type {self.data} @{self.index}: {msg}")
+        first_line = f"could not parse type: {msg}"
+        second_line = self.data
+        third_line = self.index * " " + "^"
+
+        return Exception(f"{first_line}\n{second_line}\n{third_line}")
 
     def str(self):
         s = self.next()
@@ -96,7 +111,7 @@ class TypeResolver:
                 raise self.err("expected =")
             if name == "count" or name == "terminator" or name == "wrap":
                 data[name] = self.number()
-            elif name == "type":
+            elif name == "sub_type":
                 data["sub_type"] = self.resolve()
             elif name == "endian":
                 data[name] = self.str()
@@ -113,53 +128,115 @@ class TypeResolver:
         return a
 
     def resolve(self):
-        name = self.str()
-        if self.eof() or self.check("};"):
-            return TypeSpec(name)
-        elif self.check(":"):
-            count = self.number()
-            return TypeSpec(name, count)
-        elif self.check("{"):
-            bag = self.bag()
-            return TypeSpec(
-                name,
-                count=bag.get("count", 1),
-                wrap=bag.get("wrap", 8),
-                sub_type=bag.get("sub_type", None),
-                terminator=bag.get("terminator", None),
-                endian=bag.get("endian", "big"),
-            )
-        elif self.check(">"):
-            terminator = self.number()
-            return TypeSpec(name, count=0, terminator=terminator)
-        elif self.check("["):
-            size_x = self.number()
-            if not self.check(","):
-                raise self.err("expected ,")
-            size_y = self.number()
-            if not self.check("]"):
-                raise self.err("expected ]")
-            return TypeSpec(
-                "array", count=size_y, sub_type=TypeSpec(name, count=size_x)
-            )
-        else:
-            raise self.err(f"unsupported modifier char {self.peek()}")
+        spec = TypeSpec(self.str())
+        while not self.eof():
+            if self.peek() in "},":
+                break
+            elif self.check(";"):
+                break
+            elif self.check(":"):
+                spec = spec.array_wrap(self.number())
+            elif self.check("{"):
+                spec = replace(spec, **self.bag())
+            elif self.check(">"):
+                if not spec.is_bare():
+                    raise self.err("must have terminator before count")
+                spec = replace(spec, count=0, terminator=self.number())
+            else:
+                raise self.err(f"unsupported modifier char {self.peek()}")
+        return spec
 
 
 def resolve_type(ty: str):
     return TypeResolver(ty).resolve()
 
 
+size_ops = {1: ".byte", 2: ".word", 3: ".faraddr"}
+
+
+base_prefixes = {2: "%", 10: "", 16: "$"}
+base_widths = {2: 8, 10: 0, 16: 2}
+
+
+MAX_TERMINATOR_SCAN = 0x200
+
+
+def read_int(
+    ctx: "DisassemblerContext",
+    addr: int,
+    size: int,
+    byte_order: ByteOrder,
+    signed: bool = False,
+):
+    return int.from_bytes(
+        ctx.get_bytes(addr, size), byteorder=byte_order, signed=signed
+    )
+
+
+def resolve_count(
+    spec: TypeSpec, element_size: int, addr: int, ctx: "DisassemblerContext"
+):
+    if spec.count:
+        return spec.count
+    if spec.terminator is None:
+        raise TypeError(f"{spec.name} has no terminator or count")
+    byte_order = spec.byte_order or ctx.byte_order
+    n, at = 0, addr
+    while n * element_size < MAX_TERMINATOR_SCAN:
+        n += 1
+        value = read_int(ctx, at, element_size, byte_order)
+        at += element_size
+        if value == spec.terminator:
+            return n
+    raise TypeError(f"{spec.name} at ${addr:04x}: no terminator found?")
+
+
+def emit_rows(
+    spec: TypeSpec,
+    addr: int,
+    element_size: int,
+    tokens: list[str],
+    ctx: "DisassemblerContext",
+    op: str | None = None,
+    default_wrap: int = 8,
+):
+    op = op or size_ops[element_size]
+    for chunk in chunk_array(tokens, spec.wrap or default_wrap):
+        ctx.emit(addr, op, ",".join(chunk))
+        addr += len(chunk) * element_size
+    return len(tokens) * element_size
+
+
 class TypeFormatter:
-    def process(
-        self, annotation: TypeSpec, addr: int, ctx: "DisassemblerContext"
-    ) -> int: ...
+    def process(self, spec: TypeSpec, addr: int, ctx: "DisassemblerContext") -> int: ...
     def evaluate(
-        self, annotation: TypeSpec, addr: int, ctx: "DisassemblerContext"
+        self, spec: TypeSpec, addr: int, ctx: "DisassemblerContext"
     ) -> str: ...
 
 
-size_ops = {1: ".byte", 2: ".word", 3: ".faraddr"}
+class ScalarType(TypeFormatter):
+    size: int = 1
+    signed: bool = False
+
+    def token(self, value: int, addr: int, ctx: "DisassemblerContext") -> str: ...
+
+    def process(self, spec: TypeSpec, addr: int, ctx: "DisassemblerContext"):
+        byte_order = spec.byte_order or ctx.byte_order
+        n = resolve_count(spec, self.size, addr, ctx)
+        tokens = [
+            self.token(
+                read_int(ctx, addr + i * self.size, self.size, byte_order, self.signed),
+                addr + i * self.size,
+                ctx,
+            )
+            for i in range(n)
+        ]
+        return emit_rows(spec, addr, self.size, tokens, ctx)
+
+    def evaluate(self, spec: TypeSpec, addr: int, ctx: "DisassemblerContext"):
+        byte_order = spec.byte_order or ctx.byte_order
+        value = read_int(ctx, addr, self.size, byte_order, self.signed)
+        return "#" + self.token(value, addr, ctx)
 
 
 def int_to_base_string(number: int, base: int):
@@ -182,167 +259,89 @@ def int_to_base_string(number: int, base: int):
     return sign + result
 
 
-base_prefixes = {2: "%", 10: "", 16: "$"}
-base_widths = {2: 8, 10: 0, 16: 2}
+@dataclass
+class Num(ScalarType):
+    size: int = 1
+    base: int = 10
+    signed: bool = False
+
+    def token(self, value: int, addr: int, ctx: "DisassemblerContext"):
+        width = base_widths[self.base] * self.size
+        return base_prefixes[self.base] + int_to_base_string(value, self.base).rjust(
+            width, "0"
+        )
 
 
 @dataclass
-class Num(TypeFormatter):
-    size: int
-    base: int
-    signed: bool = False
+class Ptr(ScalarType):
+    size: int = 2
 
-    def process(self, annotation: TypeSpec, addr: int, ctx: "DisassemblerContext"):
-        def cnv(value: list[int]):
-            return int.from_bytes(
-                value, byteorder=annotation.endian, signed=self.signed
-            )
-
-        count = annotation.count
-        if count == 0:
-            if annotation.terminator is None:
-                raise Exception("num: count=0 and no terminator")
-            at = addr
-            while True:
-                count += 1
-                mem = ctx.mpu.memory[at : at + self.size]
-                at += self.size
-                if cnv(mem) == annotation.terminator:
-                    break
-
-        size = self.size * count
-        full_width = base_widths[self.base] * self.size
-        mem_blocks = chunk_array(ctx.mpu.memory[addr : addr + size], self.size)
-
-        # print(
-        #     f"addr={addr:04x}, count={count}, size={self.size}, wrap={annotation.wrap}"
-        # )
-        # print(mem_blocks)
-        # print(chunk_array(mem_blocks, annotation.wrap))
-
-        for chunk in chunk_array(mem_blocks, annotation.wrap):
-            values = ",".join(
-                [
-                    f"{base_prefixes[self.base]}{
-                        int_to_base_string(
-                            cnv(chunk[i]),
-                            self.base,
-                        ).rjust(full_width, '0')
-                    }"
-                    for i in range(0, len(chunk))
-                ]
-            )
-            ctx.emit(addr, size_ops[self.size], values)
-            addr += annotation.wrap * 1
-
-        return size
+    def token(self, value: int, addr: int, ctx: "DisassemblerContext"):
+        return ctx.auto_label_for(value)
 
 
 class LHTable(TypeFormatter):
-    def process(self, annotation: TypeSpec, addr: int, ctx: "DisassemblerContext"):
-        lo_end = addr + annotation.count
-        hi_end = lo_end + annotation.count
-        lo_bytes = ctx.mpu.memory[addr:lo_end]
-        hi_bytes = ctx.mpu.memory[lo_end:hi_end]
-        addresses = [(hi_bytes[i] << 8) | lo_bytes[i] for i in range(annotation.count)]
+    def process(self, spec: TypeSpec, addr: int, ctx: "DisassemblerContext"):
+        if not spec.count:
+            raise Exception("lhtable without count")
+
+        lo_end = addr + spec.count
+        lo_bytes = ctx.get_bytes(addr, spec.count)
+        hi_bytes = ctx.get_bytes(lo_end, spec.count)
+        addresses = [(hi_bytes[i] << 8) | lo_bytes[i] for i in range(spec.count)]
         addr_names = [ctx.auto_label_for(a) for a in addresses]
 
-        a = addr
-        for chunk in chunk_array(addr_names, annotation.wrap):
-            ctx.emit(a, ".lobytes", ",".join(chunk))
-            a += annotation.wrap
-        for chunk in chunk_array(addr_names, annotation.wrap):
-            ctx.emit(a, ".hibytes", ",".join(chunk))
-            a += annotation.wrap
+        size = emit_rows(spec, addr, 1, addr_names, ctx, ".lobytes")
+        size += emit_rows(spec, lo_end, 1, addr_names, ctx, ".hibytes")
 
         bank = ctx.get_mapped_bank(addr)
-        if bank is not None and annotation.sub_type is not None:
+        if bank is not None and spec.sub_type is not None:
             for addr in addresses:
                 if ctx.get_type_annotation(addr) is None:
-                    ctx.type_annotations[bank][addr] = annotation.sub_type
+                    ctx.type_annotations[bank][addr] = spec.sub_type
 
-        return annotation.count * 2
+        return size
 
 
 @dataclass
-class EnumLike(TypeFormatter):
-    name: str
-    values: dict[int, str]
-    size: int
-
-    def eval(self, value: int) -> str: ...
-
-    def process(self, annotation: TypeSpec, addr: int, ctx: "DisassemblerContext"):
-        def cnv(value: list[int]):
-            return int.from_bytes(value, byteorder=annotation.endian)
-
-        count = annotation.count
-        if count == 0:
-            if annotation.terminator is None:
-                raise Exception("enum: count=0 and no terminator")
-            at = addr
-            while True:
-                count += 1
-                mem = ctx.mpu.memory[at : at + self.size]
-                at += self.size
-                if cnv(mem) == annotation.terminator:
-                    break
-
-        size = self.size * count
-        values = [
-            cnv(ctx.mpu.memory[addr + i * self.size : addr + i * self.size + self.size])
-            for i in range(count)
-        ]
-        value_names = ",".join(self.eval(v) for v in values)
-
-        ctx.emit(addr, size_ops[self.size], value_names)
-        return size
-
-    def evaluate(self, annotation: TypeSpec, addr: int, ctx: "DisassemblerContext"):
-        value = ctx.mpu.memory[addr : addr + self.size]
-        return self.eval(int.from_bytes(value))
+class EnumLike(ScalarType):
+    name: str = ""
+    values: dict[int, str] = field(default_factory=dict[int, str])
+    size: int = 1
 
 
 class WrapEnum(EnumLike):
-    def eval(self, value: int):
-        name = self.values.get(value)
-        if name is None:
-            name = f"${value:x}"
-        else:
-            name = f"{self.name}::{name}"
-        return f"#{name}"
+    def token(self, value: int, addr: int, ctx: "DisassemblerContext") -> str:
+        member = self.values.get(value)
+        return f"{self.name}::{member}" if member else f"${value:x}"
 
 
 class WrapFlags(EnumLike):
-    def eval(self, value: int):
+    def token(self, value: int, addr: int, ctx: "DisassemblerContext") -> str:
         parts: list[str] = []
         remaining = value
-
-        for flag, name in self.values.items():
-            if remaining & flag:
+        for flag, member in self.values.items():
+            if remaining & flag == flag:
                 remaining -= flag
-                parts.append(f"#{self.name}::{name}")
-
+                parts.append(f"{self.name}::{member}")
         if remaining:
-            parts.append(f"#${remaining:x}")
-
+            parts.append(f"${remaining:02x}")
+        if not parts:
+            parts.append("0")
         return "|".join(parts)
 
 
 class Str(TypeFormatter):
-    def process(self, annotation: TypeSpec, addr: int, ctx: "DisassemblerContext"):
-        count = annotation.count
-        if annotation.count == 0:
-            if annotation.terminator is None:
-                raise Exception("str: count=0 and no terminator")
-            while ctx.mpu.ByteAt(addr + count) != annotation.terminator:
-                count += 1
-            count += 1
-        raw = ctx.mpu.memory[addr : addr + count]
-        ctx.emit(addr, ".byte", self.as_str(raw, "$" + ctx.mpu.BYTE_FORMAT))
-        return len(raw)
+    def process(self, spec: TypeSpec, addr: int, ctx: "DisassemblerContext"):
+        n = resolve_count(spec, 1, addr, ctx)
+        raw = ctx.get_bytes(addr, n)
+        at = addr
+        for chunk in chunk_array(raw, spec.wrap or 48):
+            ctx.emit(at, ".byte", self.as_str(raw, ctx))
+            at += len(chunk)
+        return n
 
-    def as_str(self, raw: list[int], byte_format: str):
+    def as_str(self, raw: list[int], ctx: "DisassemblerContext"):
         quoted = ""
         parts: list[str] = []
         for b in raw:
@@ -353,7 +352,7 @@ class Str(TypeFormatter):
                 if quoted:
                     parts.append(f'"{quoted}"')
                     quoted = ""
-                parts.append(byte_format % b)
+                parts.append("$" + ctx.fmt_byte(b))
 
         if quoted:
             parts.append(f'"{quoted}"')
@@ -361,30 +360,25 @@ class Str(TypeFormatter):
 
 
 class Array(TypeFormatter):
-    def process(self, annotation: TypeSpec, addr: int, ctx: "DisassemblerContext"):
-        if annotation.sub_type is None:
+    def process(self, spec: TypeSpec, addr: int, ctx: "DisassemblerContext"):
+        if spec.sub_type is None:
             raise Exception("Array with no sub_type")
-
         size = 0
-        sub_fmt = ctx.resolve_type(annotation.sub_type)
-
-        for _ in range(annotation.count):
-            instance = sub_fmt.process(annotation.sub_type, addr, ctx)
+        sub_fmt = ctx.resolve_type(spec.sub_type)
+        # TODO element_size here?
+        for _ in range(resolve_count(spec, 1, addr, ctx)):
+            instance = sub_fmt.process(spec.sub_type, addr + size, ctx)
             size += instance
-            addr += instance
-
         return size
 
 
 class Padding(TypeFormatter):
-    def process(self, annotation: TypeSpec, addr: int, ctx: "DisassemblerContext"):
-        check = [ctx.mpu.memory[addr]] * annotation.count
-        against = ctx.mpu.memory[addr : addr + annotation.count]
-        if check != against:
+    def process(self, spec: TypeSpec, addr: int, ctx: "DisassemblerContext"):
+        n = resolve_count(spec, 1, addr, ctx)
+        raw = ctx.get_bytes(addr, n)
+        if len(set(raw)) > 1:
             raise Exception(
-                f"invalid padding: ${addr:04x}-${addr + annotation.count:04x} do not match"
+                f"invalid padding: ${addr:04x}-${addr + n - 1:04x} is not uniform"
             )
-
-        ctx.emit(addr, ".res", f"{annotation.count}, ${check[0]:02x}")
-
-        return annotation.count
+        ctx.emit(addr, ".res", f"{n}, ${raw[0]:02x}")
+        return n

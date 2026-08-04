@@ -98,6 +98,7 @@ class NESRom(DisassemblerContext):
         types: dict[str, TypeFormatter],
         type_annotations: dict[int, dict[int, TypeSpec]],
     ):
+        self.byte_order = "big"
         self.ram_labels = ram_labels
         self.rom_labels = rom_labels
         self.types = types
@@ -110,6 +111,15 @@ class NESRom(DisassemblerContext):
             self.read_roms(f, self.header.prg_count, self.header.chr_count)
         self.mpu = MPU()
         self.set_memory_map({})
+
+    def fmt_byte(self, value: int):
+        return self.mpu.BYTE_FORMAT % value
+
+    def fmt_addr(self, addr: int):
+        return self.mpu.ADDR_FORMAT % addr
+
+    def set_pc(self, addr: int):
+        self.mpu.pc = addr
 
     def read_roms(self, f: BufferedReader, prg_count: int, chr_count: int):
         self.prg = [f.read(PRG_ROM_SIZE) for _ in range(prg_count)]
@@ -131,6 +141,15 @@ class NESRom(DisassemblerContext):
         self.memory = memory
         self.mpu.memory = memory
         self.parser = self.get_parser(mapped)
+
+    def byte_at(self, addr: int) -> int:
+        return self.mpu.ByteAt(addr)
+
+    def get_bytes(self, addr: int, size: int):
+        return self.mpu.memory[addr : addr + size]
+
+    def get_label(self, addr: int):
+        return self.parser.label_for(addr)
 
     def add_auto_label(self, addr: int):
         if not self.parser.label_for(addr) and addr >= 0x8000:
@@ -155,4 +174,4 @@ class NESRom(DisassemblerContext):
                 return name
 
     def disassemble_op(self, addr: int) -> tuple[int, str, str]:
-        return disassemble_op(self, addr)
+        return disassemble_op(self, self.mpu, self.parser, addr)

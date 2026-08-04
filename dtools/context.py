@@ -3,16 +3,12 @@ from typing import TYPE_CHECKING
 from dtools.builtin_types import builtin_types
 
 if TYPE_CHECKING:
-    from py65.devices.mpu6502 import MPU
-    from py65.disassembler import AddressParser
-
     from dtools.labels import Labels
-    from dtools.types import TypeFormatter, TypeSpec
+    from dtools.types import ByteOrder, TypeFormatter, TypeSpec
 
 
 class DisassemblerContext:
-    mpu: "MPU"
-    parser: "AddressParser"
+    byte_order: "ByteOrder"
     ram_labels: "Labels"
     rom_labels: dict[int, "Labels"]
     types: dict[str, "TypeFormatter"]
@@ -49,9 +45,19 @@ class DisassemblerContext:
     ):
         return self.resolve_type(annotation).evaluate(annotation, addr, self)
 
+    def get_label(self, addr: int) -> str | None: ...
+
+    def set_pc(self, addr: int): ...
+
+    def fmt_byte(self, value: int) -> str: ...
+    def fmt_addr(self, addr: int) -> str: ...
+
+    def byte_at(self, addr: int) -> int: ...
+    def get_bytes(self, addr: int, size: int) -> list[int]: ...
+
     def disassemble_bank(self, mapped: dict[int, int], start_addr: int, end_addr: int):
         self.set_memory_map(mapped)
-        self.mpu.pc = start_addr
+        self.set_pc(start_addr)
         self.disassembly: dict[int, str] = {}
 
         addr = start_addr
@@ -63,12 +69,12 @@ class DisassemblerContext:
                 size, op, operands = self.disassemble_op(addr)
                 if op == "???":
                     op = ".byte"
-                    operands = "$" + self.mpu.BYTE_FORMAT % self.mpu.ByteAt(addr)
+                    operands = "$" + self.fmt_byte(self.byte_at(addr))
                 self.emit(addr, op, operands)
             addr += size
 
         for addr, asm in self.disassembly.items():
-            label = self.parser.label_for(addr)
+            label = self.get_label(addr)
             prefix = " " * 10
             if label:
                 if len(label) < 9:
@@ -79,7 +85,6 @@ class DisassemblerContext:
             print(f"{prefix}{asm}".rstrip())
 
     def emit(self, addr: int, op: str, operands: str, comment: str | None = None):
-        comment_addr = self.mpu.ADDR_FORMAT % addr
         self.disassembly[addr] = (
-            f"{op:9} {operands:31} ; {comment_addr} {comment if comment else ''}"
+            f"{op:9} {operands:31} ; {self.fmt_addr(addr)} {comment if comment else ''}"
         )
