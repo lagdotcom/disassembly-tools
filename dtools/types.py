@@ -57,7 +57,7 @@ class TypeResolver:
 
     def check(self, c: str):
         n = self.peek()
-        if n in c:
+        if n and n in c:
             self.next()
             return True
         return False
@@ -113,8 +113,11 @@ class TypeResolver:
                 data[name] = self.number()
             elif name == "sub_type":
                 data["sub_type"] = self.resolve()
-            elif name == "endian":
-                data[name] = self.str()
+            elif name == "byte_order":
+                byte_order = self.str()
+                if byte_order not in ["big", "little"]:
+                    raise Exception(f"invalid byte order: {byte_order}")
+                data[name] = byte_order
             else:
                 raise self.err(f"unknown bag field {name}")
 
@@ -208,17 +211,19 @@ def emit_rows(
 
 
 class TypeFormatter:
-    def process(self, spec: TypeSpec, addr: int, ctx: "DisassemblerContext") -> int: ...
-    def evaluate(
-        self, spec: TypeSpec, addr: int, ctx: "DisassemblerContext"
-    ) -> str: ...
+    def process(self, spec: TypeSpec, addr: int, ctx: "DisassemblerContext") -> int:
+        raise NotImplementedError
+
+    def evaluate(self, spec: TypeSpec, addr: int, ctx: "DisassemblerContext") -> str:
+        raise NotImplementedError
 
 
 class ScalarType(TypeFormatter):
     size: int = 1
     signed: bool = False
 
-    def token(self, value: int, addr: int, ctx: "DisassemblerContext") -> str: ...
+    def token(self, value: int, addr: int, ctx: "DisassemblerContext") -> str:
+        raise NotImplementedError
 
     def process(self, spec: TypeSpec, addr: int, ctx: "DisassemblerContext"):
         byte_order = spec.byte_order or ctx.byte_order
@@ -240,20 +245,19 @@ class ScalarType(TypeFormatter):
 
 
 def int_to_base_string(number: int, base: int):
+    if number == 0:
+        return "0"
+
     digits = "0123456789abcdefghijklmnopqrstuvwxyz"
     result = ""
     sign = ""
-
-    if number == 0:
-        return "0"
 
     if number < 0:
         sign = "-"
         number = -number
 
     while number > 0:
-        remainder = number % base
-        result = digits[remainder] + result
+        result = digits[number % base] + result
         number //= base
 
     return sign + result
@@ -296,9 +300,9 @@ class LHTable(TypeFormatter):
 
         bank = ctx.get_mapped_bank(addr)
         if bank is not None and spec.sub_type is not None:
-            for addr in addresses:
-                if ctx.get_type_annotation(addr) is None:
-                    ctx.type_annotations[bank][addr] = spec.sub_type
+            for at in addresses:
+                if ctx.get_type_annotation(at) is None:
+                    ctx.type_annotations[bank][at] = spec.sub_type
 
         return size
 
@@ -322,7 +326,7 @@ class WrapFlags(EnumLike):
         remaining = value
         for flag, member in self.values.items():
             if remaining & flag == flag:
-                remaining -= flag
+                remaining &= ~flag
                 parts.append(f"{self.name}::{member}")
         if remaining:
             parts.append(f"${remaining:02x}")
@@ -337,7 +341,7 @@ class Str(TypeFormatter):
         raw = ctx.get_bytes(addr, n)
         at = addr
         for chunk in chunk_array(raw, spec.wrap or 48):
-            ctx.emit(at, ".byte", self.as_str(raw, ctx))
+            ctx.emit(at, ".byte", self.as_str(chunk, ctx))
             at += len(chunk)
         return n
 
