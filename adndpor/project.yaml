@@ -1,4 +1,15 @@
 $TYPE: disassembly_tools/1.0
+meta:
+  platform: NES
+  base_rom: adndpor.nes
+  printable: "1234567890qwertyuiopasdfghjklzxcvbnmQWERTYUIOPASDFGHJKLZXCVBNM *,.'?!"
+  banks:
+    PRG:
+      count: 64
+      size: 0x2000
+    CHR:
+      count: 16
+      size: 0x2000
 enums:
   EFFMSG:
     $SIZE: 1
@@ -532,6 +543,7 @@ labels:
     0x9841: Effect7E_WardingItemCheck
     0x986D: Effect8C_BaneBonus
     0x9891: Effect8D_NoOp
+  PRG01:
     0xA244: CombatPauseIfSlow
     0xA360: Effect00_None
     0xA44A: ApplyPendingEffect
@@ -542,7 +554,7 @@ labels:
     0xA719: RollNd8
     0xA721: RollNd4
     0xA737: LoadAttackerWeapon
-  PRG31:
+  PRG62:
     0xC3EB: DrawWindowBottom8
     0xC8F3: PrintString
     0xC9DE: PrintStringInstant
@@ -553,6 +565,7 @@ labels:
     0xD6D2: SheetCommit
     0xD6F0: StoreItemByIdx
     0xD736: RollDie
+  PRG63:
     0xE5D1: PrintNum24
     0xE82E: CbtScanEquip
     0xEB40: Far_ClearCbtTurnFlags
@@ -576,7 +589,7 @@ annotations:
     0x812A: lhtable:128{sub_type=str>$b5,wrap=1}
     0x8914: h8:3
     0x8917: h8:3
-    0x8ADA: lhtable:$8f{wrap=1}
+    0x8ADA: lhtable:143{wrap=1}
     0x8BF8: h8
     0x8BF9: EFF>0{wrap=17}:20
     0x8D05: h8:4

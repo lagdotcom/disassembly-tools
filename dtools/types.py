@@ -32,7 +32,7 @@ starts_name = "qwertyuiopasdfghjklzxcvbnmQWERTYUIOPASDFGHJKLZXCVBNM"
 decimal_chars = "1234567890"
 hex_chars = decimal_chars + "abcdefABCDEF"
 continues_name = starts_name + decimal_chars + "_"
-printable_chars = continues_name + " *,.'?!"
+default_printable = continues_name + " *,.'?!"
 
 
 class TypeResolver:
@@ -302,7 +302,7 @@ class LHTable(TypeFormatter):
         if bank is not None and spec.sub_type is not None:
             for at in addresses:
                 if ctx.get_type_annotation(at) is None:
-                    ctx.type_annotations[bank][at] = spec.sub_type
+                    ctx.config.type_annotations[bank][at] = spec.sub_type
 
         return size
 
@@ -348,9 +348,10 @@ class Str(TypeFormatter):
     def as_str(self, raw: list[int], ctx: "DisassemblerContext"):
         quoted = ""
         parts: list[str] = []
+        printable = ctx.config.meta.printable or default_printable
         for b in raw:
             c = chr(b)
-            if c in printable_chars:
+            if c in printable:
                 quoted += c
             else:
                 if quoted:

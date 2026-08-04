@@ -1,32 +1,32 @@
+from io import TextIOWrapper
 from typing import TYPE_CHECKING
 
 from dtools.builtin_types import builtin_types
 
 if TYPE_CHECKING:
-    from dtools.labels import Labels
-    from dtools.types import ByteOrder, TypeFormatter, TypeSpec
+    from dtools.config import Config
+    from dtools.types import ByteOrder, TypeSpec
 
 
 class DisassemblerContext:
     byte_order: "ByteOrder"
-    ram_labels: "Labels"
-    rom_labels: dict[int, "Labels"]
-    types: dict[str, "TypeFormatter"]
-    type_annotations: dict[int, dict[int, "TypeSpec"]]
+    config: "Config"
 
     def add_auto_label(self, addr: int): ...
     def auto_label_for(self, addr: int) -> str: ...
 
-    def get_mapped_bank(self, addr: int) -> int | None: ...
+    def get_mapped_bank(self, addr: int) -> str | None: ...
 
     def get_type_annotation(self, addr: int) -> "TypeSpec | None": ...
 
-    def set_memory_map(self, mapped: dict[int, int]): ...
+    def set_memory_map(self, mapped: dict[str, int]): ...
 
     def disassemble_op(self, addr: int) -> tuple[int, str, str]: ...
 
     def resolve_type(self, annotation: "TypeSpec"):
-        fmt = self.types.get(annotation.name) or builtin_types.get(annotation.name)
+        fmt = self.config.types.get(annotation.name) or builtin_types.get(
+            annotation.name
+        )
         if not fmt:
             raise Exception(f"unknown type: {annotation.name}")
         return fmt
@@ -55,7 +55,9 @@ class DisassemblerContext:
     def byte_at(self, addr: int) -> int: ...
     def get_bytes(self, addr: int, size: int) -> list[int]: ...
 
-    def disassemble_bank(self, mapped: dict[int, int], start_addr: int, end_addr: int):
+    def disassemble_bank(
+        self, mapped: dict[str, int], start_addr: int, end_addr: int, f: TextIOWrapper
+    ):
         self.set_memory_map(mapped)
         self.set_pc(start_addr)
         self.disassembly: dict[int, str] = {}
@@ -78,11 +80,11 @@ class DisassemblerContext:
             prefix = " " * 10
             if label:
                 if len(label) < 9:
-                    print(f"{label + ':':9} ", end="")
+                    f.write(f"{label + ':':9} ")
                     prefix = ""
                 else:
-                    print(f"{label}:")
-            print(f"{prefix}{asm}".rstrip())
+                    f.write(f"{label}:\n")
+            f.write(f"{prefix}{asm}".rstrip() + "\n")
 
     def emit(self, addr: int, op: str, operands: str, comment: str | None = None):
         self.disassembly[addr] = (

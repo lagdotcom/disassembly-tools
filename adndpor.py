@@ -1,20 +1,32 @@
 from pathlib import Path
+from typing import cast
 
-from dtools.config import load_yaml_config
+from dtools.config import BankConfig, Config, load_yaml_config
 from dtools.nes.harness import NESRom
 
-roms_folder = Path("C:\\") / "Other" / "ROMs"
-nes_folder = roms_folder / "Nintendo" / "NES"
-pool_of_radiance = (
-    nes_folder / "Advanced Dungeons & Dragons - Pool of Radiance (USA).nes"
-)
 
+def disassemble(config: Config):
+    rom = NESRom(config)
+    prg = cast(BankConfig, config.meta.banks[0])  # TODO hax
+    out_dir = config.meta.base_dir / "disassembly"
+    default_mapping = {"PRG62": 0xC000, "PRG63": 0xE000}
 
-def main(rom_path: Path, config_path: Path):
-    ram_labels, rom_labels, types, annotations = load_yaml_config(config_path)
-    rom = NESRom(rom_path, ram_labels, rom_labels, types, annotations)
-    rom.disassemble_bank({0: 0x8000, 31: 0xC000}, 0x8000, 0xA000)
+    def write_disassembly(name: str, base: int):
+        mapping = default_mapping.copy()
+        mapping[name] = base
+        out_fn = out_dir / f"{name}.s"
+        rom.disassemble_bank(mapping, base, base + 0x2000, out_fn.open("w"))
+        print(f"Wrote: {out_fn}")
+
+    for idx in range(62):
+        name = prg.get_name(idx)
+        base = 0x8000
+        write_disassembly(name, base)
+
+    write_disassembly("PRG62", 0xC000)
+    write_disassembly("PRG63", 0xE000)
 
 
 if __name__ == "__main__":
-    main(pool_of_radiance, Path("adndpor.yaml"))
+    config = load_yaml_config(Path("adndpor") / "project.yaml")
+    disassemble(config)
