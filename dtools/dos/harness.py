@@ -12,12 +12,6 @@ PAGE_SZ = 512
 
 
 @dataclass
-class Relocation:
-    offset: int
-    segment: int
-
-
-@dataclass
 class SegOff:
     seg: int
     off: int
@@ -86,7 +80,7 @@ class MZHeader:
     checksum: int
     initial_ip: int
     initial_cs: int
-    relocations: list[Relocation]
+    relocations: list[SegOff]
     overlay: int  # zero if main exe
 
     def __init__(self, f: BufferedReader):
@@ -113,7 +107,7 @@ class MZHeader:
         f.seek(reloc_ptr)
         for _ in range(reloc_count):
             offset, segment = unpack("<HH", f.read(4))
-            self.relocations.append(Relocation(offset, segment))
+            self.relocations.append(SegOff(segment, offset))
 
     @property
     def header_size(self):
@@ -125,7 +119,7 @@ class MZHeader:
 
     @property
     def program_size(self):
-        return (self.pages - 1) * PAGE_SZ + self.extra - self.header_size
+        return (self.pages - 1) * PAGE_SZ + (self.extra or PAGE_SZ) - self.header_size
 
 
 class DOSExe(DisassemblerContext[SegOff]):
@@ -143,7 +137,8 @@ class DOSExe(DisassemblerContext[SegOff]):
             # automatic section guessing (stolen from Ghidra)
             segments = set[int]()
             for r in self.header.relocations:
-                seg = int.from_bytes(self.raw[r.offset : r.offset + 2], "little")
+                raw_offset = abs(r)
+                seg = int.from_bytes(self.raw[raw_offset : raw_offset + 2], "little")
                 segments.add(seg)
             addr = self.base.copy()
             self.sections = list[Section]()
@@ -154,6 +149,8 @@ class DOSExe(DisassemblerContext[SegOff]):
 
             remaining = len(self.raw) - abs(addr - self.base)
             self.sections.append(Section(addr, addr.offset_by(remaining)))
+
+            # TODO use CS and SS too?
 
         self.cs = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_16)
 
@@ -206,4 +203,4 @@ class DOSExe(DisassemblerContext[SegOff]):
 
     def auto_label_for(self, addr: SegOff) -> str:
         self.add_auto_label(addr)
-        return self.config.labels["ROM"].get(abs(addr))
+        return self.config.labels["ROM"][abs(addr)]

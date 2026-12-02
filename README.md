@@ -4,8 +4,8 @@ It's a set of tools for making annotated disassemblies.
 
 ## Current features
 
-- NES disassembly
-- x86 disassembly (through Capstone)
+- NES disassembly (through py65)
+- x86 disassembly (through capstone)
 - Labels (bank-aware)
 - Type annotations
 - Enums, Flags
