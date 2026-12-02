@@ -1,5 +1,4 @@
 from dataclasses import dataclass
-from math import ceil, log10
 from pathlib import Path
 from typing import Any, Literal, cast
 
@@ -14,7 +13,7 @@ from dtools.types import (
     resolve_type,
 )
 
-supported_platforms = ["NES"]
+supported_platforms = {"DOS", "NES"}
 
 
 def get_enum_values(values: dict[Any, str]) -> dict[int, str]:
@@ -26,26 +25,53 @@ class BankConfig:
     name: str
     count: int
     size: int
+    ram: bool
+    default_mount: int | None = None
+    mounts: dict[str, int] | None = None
+
+    @staticmethod
+    def read_from_yaml(name: str, values: dict[str, Any]):
+        count = values.get("count")
+        if count is None:
+            raise TypeError(f"{name}.count is None")
+        size = values.get("size")
+        if size is None:
+            raise TypeError(f"{name}.size is None")
+        ram = values.get("ram", False)
+        default_mount = values.get("default_mount")
+        mounts = values.get("mounts")
+        return BankConfig(
+            name, count, size, ram, default_mount=default_mount, mounts=mounts
+        )
 
     def get_name(self, idx: int):
-        digits = ceil(log10(self.count))
+        if self.count == 1:
+            return self.name
+
+        digits = len(str(self.count - 1))
         return self.name + str(idx).rjust(digits, "0")
+
+    def get_base(self, name: str):
+        if self.mounts:
+            return self.mounts.get(name, self.default_mount)
+        return self.default_mount
 
 
 @dataclass
 class Meta:
-    platform: Literal["NES"]
+    platform: Literal["DOS", "NES"]
     base_dir: Path
-    base_rom: Path
+    base_img: Path
+    load_segment: int | None = None
     printable: str | None = None
-    banks: list[BankConfig] | None = None
+    banks: dict[str, BankConfig] | None = None
 
 
 def load_meta_config(base_dir: Path, meta: dict[str, Any]):
     platform = None
-    base_rom = None
+    base_img = None
     printable = None
-    banks: list[BankConfig] | None = None
+    banks: dict[str, BankConfig] | None = None
 
     if "platform" not in meta:
         raise Exception("meta.platform missing")
@@ -53,27 +79,30 @@ def load_meta_config(base_dir: Path, meta: dict[str, Any]):
     if platform not in supported_platforms:
         raise Exception(f"unsupported platform: {platform}")
 
-    if "base_rom" not in meta:
-        raise Exception("meta.base_rom missing")
-    base_rom = base_dir / meta["base_rom"]
+    if "base_img" not in meta:
+        raise Exception("meta.base_img missing")
+    base_img = base_dir / meta["base_img"]
+
+    load_segment = None
+    if "load_segment" in meta:
+        load_segment = int(meta["load_segment"])
 
     if "printable" in meta:
         printable = meta["printable"]
 
     if "banks" in meta:
-        banks = [
-            BankConfig(name, values.get("count"), values.get("size"))
+        banks = {
+            name: BankConfig.read_from_yaml(name, values)
             for name, values in meta.get("banks", {}).items()
-        ]
+        }
 
-    return Meta(platform, base_dir, base_rom, printable, banks)
+    return Meta(platform, base_dir, base_img, load_segment, printable, banks)
 
 
 @dataclass
 class Config:
     meta: Meta
-    ram_labels: Labels
-    rom_labels: dict[str, Labels]
+    labels: dict[str, Labels]
     types: dict[str, TypeFormatter]
     type_annotations: dict[str, dict[int, TypeSpec]]
 
@@ -89,14 +118,18 @@ def load_yaml_config(path: Path):
     base_dir = path.parent
     meta = load_meta_config(base_dir, config.get("meta", {}))
 
-    labels = cast(dict[str, dict[int, str]], config.get("labels", {}))
-    ram_labels: dict[int, str] = {}
-    rom_labels: dict[str, dict[int, str]] = {}
-    for name, values in labels.items():
-        if name.upper() == "RAM":
-            ram_labels = values
-        else:
-            rom_labels[name] = values
+    labels = dict[str, dict[int, str]]()
+    for scope, contents in cast(
+        dict[str, dict[int | str, str]], config.get("labels", {})
+    ).items():
+        labels[scope] = {}
+        for key, value in contents.items():
+            # TODO this is way too DOS-specific
+            if isinstance(key, str):
+                seg, off = [int(n, 16) for n in key.split(":")]
+                labels[scope][seg * 16 + off] = value
+            else:
+                labels[scope][key] = value
 
     types: dict[str, TypeFormatter] = {}
     for name, values in config.get("enums", {}).items():
@@ -110,12 +143,10 @@ def load_yaml_config(path: Path):
     for name, values in cast(
         dict[str, dict[int, str]], config.get("annotations", {})
     ).items():
-        # TODO
-        if name.upper() != "RAM":
-            annotations[name] = {
-                addr: resolve_type(value) for addr, value in values.items()
-            }
+        annotations[name] = {
+            addr: resolve_type(value) for addr, value in values.items()
+        }
 
     print(f"Read: {path}")
 
-    return Config(meta, ram_labels, rom_labels, types, annotations)
+    return Config(meta, labels, types, annotations)

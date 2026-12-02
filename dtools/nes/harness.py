@@ -9,6 +9,7 @@ from dtools.config import BankConfig, Config
 from dtools.context import DisassemblerContext
 from dtools.labels import rebase_labels
 from dtools.nes.disassembler import disassemble_op
+from dtools.types import TypeSpec
 
 
 class Flags6(IntFlag):
@@ -47,10 +48,6 @@ class Flags9(IntFlag):
     PAL = 1
 
 
-PRG_ROM_SIZE = 0x4000
-CHR_ROM_SIZE = 0x2000
-
-
 class iNESHeader:
     @staticmethod
     def check(f: BufferedReader):
@@ -85,24 +82,36 @@ class iNESHeader:
         print(f"Flags 9: {self.f9.name}")
 
     def get_bank_config(self):
-        config: list[BankConfig] = []
-        config.append(BankConfig("PRG", self.prg_count, PRG_ROM_SIZE))
-        config.append(BankConfig("CHR", self.chr_count, CHR_ROM_SIZE))
+        config: dict[str, BankConfig] = {}
+        config["RAM"] = BankConfig("RAM", 1, 0x8000, True, default_mount=0)
+        config["PRG"] = BankConfig(
+            "PRG", self.prg_count, 0x4000, False, default_mount=0x8000
+        )
+        config["CHR"] = BankConfig("CHR", self.chr_count, 0x2000, False)
         return config
 
 
-class NESRom(DisassemblerContext):
+class NESRom(DisassemblerContext[int]):
     def __init__(self, config: Config):
         self.config = config
-        self.byte_order = "big"
-        f = config.meta.base_rom.open("rb")
+        self.byte_order = "little"
+        f = config.meta.base_img.open("rb")
         if iNESHeader.check(f):
             self.header = iNESHeader(f)
             if self.header.f6 & Flags6.HAS_TRAINER:
                 self.trainer = f.read(512)
-            self.read_roms(f, config.meta.banks or self.header.get_bank_config())
+            if not config.meta.banks:
+                config.meta.banks = self.header.get_bank_config()
+        if not config.meta.banks:
+            raise Exception("no banks in config and no header present")
+
+        self.bank_config = config.meta.banks
+        self.read_rom(f, config.meta.banks)
         self.mpu = MPU()
         self.set_memory_map({})
+
+    def advance(self, addr: int, bytes: int) -> int:
+        return addr + bytes
 
     def fmt_byte(self, value: int):
         return self.mpu.BYTE_FORMAT % value
@@ -113,28 +122,27 @@ class NESRom(DisassemblerContext):
     def set_pc(self, addr: int):
         self.mpu.pc = addr
 
-    def read_roms(self, f: BufferedReader, banks: list[BankConfig]):
-        self.banks: dict[str, bytes] = {}
-        for config in banks:
-            for idx in range(config.count):
-                name = config.get_name(idx)
-                self.banks[name] = f.read(config.size)
-
     def get_parser(self, mapped: dict[str, int]):
-        all_labels = self.config.ram_labels
+        all_labels = self.config.labels.get("RAM", {})
         for name, base in mapped.items():
             bank = self.banks[name]
             all_labels |= rebase_labels(
-                self.config.rom_labels.get(name, {}), base, len(bank)
+                self.config.labels.get(name, {}), base, len(bank)
             )
         return AddressParser(labels={v: k for k, v in all_labels.items()})
 
     def set_memory_map(self, mapped: dict[str, int]):
         self.memory_map = mapped
+        self.resolved_annotations: dict[int, TypeSpec] = {}
         memory = [0] * 0x10000
         for name, base in mapped.items():
             raw = self.banks[name]
+            if base % len(raw):
+                raise Exception(f"bank {name} not mapped at size multiple")
             memory[base : base + len(raw)] = raw
+
+            for addr, spec in self.config.type_annotations.get(name, {}).items():
+                self.resolved_annotations[base + (addr % len(raw))] = spec
         self.memory = memory
         self.mpu.memory = memory
         self.parser = self.get_parser(mapped)
@@ -163,13 +171,7 @@ class NESRom(DisassemblerContext):
                 return name
 
     def get_type_annotation(self, addr: int):
-        bank_name = self.get_mapped_bank(addr)
-        if bank_name is None:
-            return
-        bank = self.banks[bank_name]
-        for offset, name in self.config.type_annotations.get(bank_name, {}).items():
-            if addr % len(bank) == offset % len(bank):
-                return name
+        return self.resolved_annotations.get(addr)
 
     def disassemble_op(self, addr: int) -> tuple[int, str, str]:
         return disassemble_op(self, self.mpu, self.parser, addr)

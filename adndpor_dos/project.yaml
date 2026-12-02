@@ -1,0 +1,17 @@
+$TYPE: disassembly_tools/1.0
+meta:
+  platform: DOS
+  base_img: C:\Program Files\GOG Galaxy\Games\Pool of Radiance\POOLRAD\STARTunp.EXE
+  load_segment: 0x1000
+labels:
+  ROM:
+    "1000:0006": Entry
+    "1aa2:02e6": HandleInt3f_LoadOverlay
+    "1af8:0000": Setup
+    "1af8:00ae": HandleInt24_CriticalError
+    "1af8:00d7": HandleInt3f_Error
+    "1af8:00df": HandleInt00_Error
+    "1af8:00e2": FatalError
+    "1af8:00e6": HandleInt23_Error
+    "1af8:00e9": FatalError_2
+    "1c7c:8708": old_interrupt_handlers

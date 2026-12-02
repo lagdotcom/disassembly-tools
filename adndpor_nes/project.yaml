@@ -1,16 +1,48 @@
 $TYPE: disassembly_tools/1.0
 meta:
   platform: NES
-  base_rom: adndpor.nes
+  base_img: adndpor.nes
   printable: "1234567890qwertyuiopasdfghjklzxcvbnmQWERTYUIOPASDFGHJKLZXCVBNM *,.'?!"
   banks:
+    RAM:
+      count: 1
+      size: 0x8000
+      default_mount: 0x0000
+      ram: true
     PRG:
       count: 64
       size: 0x2000
+      default_mount: 0x8000
+      mounts:
+        PRG01: 0xA000
+        PRG52: 0xA000
+        PRG62: 0xC000
+        PRG63: 0xE000
     CHR:
       count: 16
       size: 0x2000
 enums:
+  AL:
+    $SIZE: 1
+    0x00: TN
+    0x01: NG
+    0x02: NE
+    0x04: LN
+    0x05: LG
+    0x06: LE
+    0x08: CN
+    0x09: CG
+    0x0A: CE
+  CBTCOND:
+    $SIZE: 1
+    0x00: EMPTY
+    0x01: OK
+    0x02: GONE
+    0x03: SLAIN
+    0x04: HURT
+    0x05: UNCONSCIOUS
+    0x06: FLED
+    0x07: STONE
   EFFMSG:
     $SIZE: 1
     0x05: POINTS_OF_DAMAGE_05
@@ -278,17 +310,73 @@ enums:
     0x8C: BANE_BONUS
     0x8D: NO_OP_8d
     0x8E: NO_OP_8e
+  GAMEMODE:
+    $SIZE: 1
+    0x00: MAKE_PARTY
+    0x01: EXPLORE
+    0x02: COMBAT
+    0x03: INTRO
+    0x04: BATTLE_BEGINS
+    0x05: SPOILS
+    0x07: BAD_ENDING
+    0x08: GOOD_ENDING
+    0x09: RESTING
+  ITEMCAT:
+    $SIZE: 1
+    0x00: WEAPON
+    0x01: SHIELD
+    0x02: ARMOUR
+    0x03: HANDS
+    0x05: NECK
+    0x07: CLOAK
+    0x09: RING
+    0x0A: MISC
+    0x0B: SCROLL_MU
+    0x0C: SCROLL_CL
+    0x0D: ARMS_WAIST
+    0x0E: WAND
+    0x12: BOTTLE
+    0x1B: QUEST
+  ITEMFL:
+    $SIZE: 2
+    0x0001: ONE_HAND
+    0x0002: TWO_HAND
+    0x0200: DEX
+    0x0400: STR
+    0x0800: RANGED
+    0x1000: THROWN
+    0x2000: SLASH
+    0x4000: PIERCE
+    0x8000: BLUNT
 flags:
   CBTFLAG:
     $SIZE: 1
+    0x08: POISONED
     0x10: DISEASED
+    0x40: BLIND
+    0x80: NO_TURN
+  CLS:
+    $SIZE: 1
+    0x01: THIEF
+    0x02: CLERIC
+    0x04: MU
+    0x08: FIGHTER
   EFFTYPE:
     $SIZE: 1
     0x01: FIRE
     0x02: COLD
-    0x04: BIT_2
+    0x04: ELECTRIC
     0x08: MAGIC
     0x10: ACID
+  RACE:
+    $SIZE: 1
+    0x01: HUMAN
+    0x02: DWARF
+    0x04: ELF
+    0x08: HALF_ELF
+    0x10: GNOME
+    0x20: HALFLING
+    0x80: MONSTER
 labels:
   RAM:
     0x19: zJoyPressed
@@ -453,7 +541,7 @@ labels:
     0x8DEC: Effect14_ResistFire
     0x8DF4: Effect15_Silence
     0x8E02: Effect16_AnimateDead
-    0x8E13: Effect17_SpiritHammer
+    0x8E13: Effect17_SpiritualHammer
     0x8E60: Effect19_Invisibility
     0x8E6A: Effect47_MirrorImageCurse
     0x8E73: Effect1A_MirrorImageAbsorb
@@ -523,7 +611,7 @@ labels:
     0x93B1: Effect83_OgrePower
     0x93C6: Effect84_AlignedSword
     0x93F7: Effect87_StrengthGate
-    0x940F: Effect89_SpiritHammerFF
+    0x940F: Effect89_SpiritualHammerFF
     0x9421: EffectApplyGate
     0x944A: Effect3C_ParalyseAllEnemies
     0x9490: Effect54_CharmGaze
@@ -544,16 +632,86 @@ labels:
     0x986D: Effect8C_BaneBonus
     0x9891: Effect8D_NoOp
   PRG01:
+    0xA21E: EffectHookNop
+    0xA222: ApplyItemEffect
     0xA244: CombatPauseIfSlow
+    0xA24C: SelectCombatant
+    0xA30B: CastGenericEffect
     0xA360: Effect00_None
+    0xA379: StashEffectPtrs
+    0xA3A4: TestEffectGroup
+    0xA3D1: TestEffectGroupCur
+    0xA3DA: TestEffectGroupTarget
+    0xA3E3: TestEffectEntry
+    0xA3F8: DispatchEffect
     0xA44A: ApplyPendingEffect
+    0xA463: BuildCastableList
+    0xA4E7: AnnounceCast
+    0xA4FD: CastSpellCombat
+    0xA503: CastSpellExecutor
+    0xA524: SpellDefLookup
+    0xA541: CastSpellSetup
     0xA554: RollSavingThrow
     0xA5B1: ApplySpellEffect
     0xA6A4: AddActiveEffect
     0xA6D1: RemoveActiveEffect
+    0xA6EB: SpellAttr
     0xA719: RollNd8
+    0xA71D: RollNd6
     0xA721: RollNd4
+    0xA723: RollNdX
+    0xA731: ClearCbtAttackSlot
     0xA737: LoadAttackerWeapon
+    0xA75A: SpellAiAttr
+    0xA7A1: CbtHasAttacksLeft
+    0xA82A: CbtRoutIfOutmatched
+    0xA85F: SetCombatantStateRecount
+    0xA871: AddSpellIfCastable
+    0xA8E0: CbtAiSelectSpell
+    0xA99D: HasGroup7Effect
+    0xA9B1: EquipCurItem
+    0xA9B8: UnequipCurItem
+    0xA9C6: CbtAiToggleCastAnim
+    0xA9D8: CbtAiCastInit
+    0xA9E4: CbtAiQueuedSpell
+    0xAA8B: BumpCombatantCounter
+    0xAA9E: ClearFlagBits073F
+    0xAACC: SpellDefTable
+    0xAD4A: SpellAttrTable
+    0xADD6: SpellAiTable
+    0xAE1C: SpellSelectTargets
+    0xAF53: RemoveStatusEffect
+    0xAF6F: CastSpellFx
+    0xAFC7: CastEmpower
+    0xAFCF: CastCurse
+    0xB016: CastCureLightWounds
+    0xB033: HealApplyClamp
+    0xB050: CastCauseLightWounds
+    0xB059: CastBurningHands
+    0xB067: CastCharmPerson
+    0xB082: CastEnlarge
+    0xB0F0: CastReduce
+    0xB10C: CastMagicMissile
+    0xB121: CastShockingGrasp
+    0xB131: CastSleep
+    0xB186: CastHoldPerson
+    0xB1C2: CastSnakeCharm
+    0xB204: CastSpiritualHammer
+    0xB20E: CastMirrorImage
+    0xB218: CastStinkingCloud
+    0xB279: CastAnimateDead
+    0xB30F: CastCureBlindness
+    0xB314: CastCauseDisease
+    0xB329: CastDispelMagic
+    0xB3A9: CastPrayer
+    0xB3CC: CastRemoveCurse
+    0xB3D1: CastFireball
+    0xB3FB: CastHaste
+    0xB445: CastMassHoldPerson
+    0xB453: CastSlow
+    0xB4A1: CastHeal_2d4plus2
+    0xB4D1: CastCureDisease
+    0xB4E5: CastLightningBolt
   PRG62:
     0xC3EB: DrawWindowBottom8
     0xC8F3: PrintString
@@ -629,7 +787,7 @@ annotations:
     0x941D: EFFMSG
     0x9491: EFFMSG
     0x94D6: EFFMSG
-    0x96AD: s24:4:9
+    0x96AD: s24{byte_order=big}:4:9
     0x9719: h8:7
     0x9720: h8:7
     0x9727: h8:7
@@ -648,3 +806,5 @@ annotations:
     0x9833: EFFTYPE
     0x988D: EFFTYPE
     0x9892: pad:1902
+  PRG01:
+    0xA000: u8:96:2

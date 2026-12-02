@@ -298,11 +298,13 @@ class LHTable(TypeFormatter):
         size = emit_rows(spec, addr, 1, addr_names, ctx, ".lobytes")
         size += emit_rows(spec, lo_end, 1, addr_names, ctx, ".hibytes")
 
-        bank = ctx.get_mapped_bank(addr)
-        if bank is not None and spec.sub_type is not None:
+        if spec.sub_type is not None:
             for at in addresses:
-                if ctx.get_type_annotation(at) is None:
-                    ctx.config.type_annotations[bank][at] = spec.sub_type
+                bank = ctx.get_mapped_bank(at)
+                if bank is not None:
+                    ctx.config.type_annotations.setdefault(bank, {}).setdefault(
+                        at, spec.sub_type
+                    )
 
         return size
 
