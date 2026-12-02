@@ -5,9 +5,11 @@ It's a set of tools for making annotated disassemblies.
 ## Current features
 
 - NES disassembly
+- x86 disassembly (through Capstone)
 - Labels (bank-aware)
 - Type annotations
 - Enums, Flags
+- Extremely bad DOS support
 
 ## Future features
 
