@@ -1,0 +1,8 @@
+$TYPE: disassembly_tools/1.0
+meta:
+  platform: DOS
+  base_img: C:\Other\Dumps\ultima_underworld_1_2\UW\UW.EXE
+  load_segment: 0x1000
+labels:
+  ROM:
+    "1ec5:0000": Entry

@@ -1,11 +1,13 @@
 from dataclasses import dataclass
 from io import BufferedReader, TextIOWrapper
 from struct import unpack
+from typing import Self
 
 import capstone
 
 from dtools.config import Config
 from dtools.context import DisassemblerContext
+from dtools.types import TypeSpec
 
 PARAGRAPH_SZ = 16
 PAGE_SZ = 512
@@ -30,13 +32,16 @@ class SegOff:
             return abs(self) == abs(value)
         return False
 
-    def __lt__(self, other: "SegOff") -> bool:
+    def __lt__(self, other: Self) -> bool:
         return abs(self) < abs(other)
 
-    def __le__(self, other: "SegOff") -> bool:
+    def __le__(self, other: Self) -> bool:
         return abs(self) <= abs(other)
 
-    def __sub__(self, other: "SegOff"):
+    def __add__(self, bytes: int):
+        return SegOff(self.seg, self.off + bytes)
+
+    def __sub__(self, other: Self):
         return SegOff(self.seg - other.seg, self.off - other.off)
 
     def as_label(self):
@@ -44,10 +49,6 @@ class SegOff:
 
     def copy(self):
         return SegOff(self.seg, self.off)
-
-    def offset_by(self, bytes: int):
-        # TODO check overflow
-        return SegOff(self.seg, self.off + bytes)
 
 
 @dataclass
@@ -148,17 +149,23 @@ class DOSExe(DisassemblerContext[SegOff]):
                 addr = new_addr.copy()
 
             remaining = len(self.raw) - abs(addr - self.base)
-            self.sections.append(Section(addr, addr.offset_by(remaining)))
+            self.sections.append(Section(addr, addr + remaining))
 
             # TODO use CS and SS too?
 
         self.cs = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_16)
+        self.cs.detail = True
 
-    def advance(self, addr: SegOff, bytes: int) -> SegOff:
-        return addr.offset_by(bytes)
+    def set_memory_map(self, mapped: dict[str, int]) -> None:
+        # TODO
+        pass
 
     def byte_at(self, addr: SegOff) -> int:
         return self.raw[abs(addr - self.base)]
+
+    def get_bytes(self, addr: SegOff, size: int) -> list[int]:
+        start = abs(addr - self.base)
+        return list(self.raw[start : start + size])
 
     def fmt_byte(self, value: int) -> str:
         return f"{value:02x}"
@@ -172,13 +179,23 @@ class DOSExe(DisassemblerContext[SegOff]):
 
     def disassemble_op(self, addr: SegOff) -> tuple[int, str, str]:
         raw_offset = abs(addr - self.base)
-        raw_bytes = self.raw[raw_offset : raw_offset + 8]  # TODO what is the max here?
-        for insn in self.cs.disasm(raw_bytes, abs(addr), 1):
-            if insn.mnemonic == "lcall" and len(insn.bytes) == 5:
-                _, off, seg = unpack("<BHH", insn.bytes)
-                target = SegOff(self.base.seg + seg, off)
-                label = self.auto_label_for(target)
-                return insn.size, "lcall", label
+        raw_bytes = self.raw[raw_offset : raw_offset + 16]  # should be enough
+        for insn in self.cs.disasm(raw_bytes, addr.off, 1):
+            if insn.group(capstone.x86_const.X86_GRP_CALL) or insn.group(
+                capstone.x86_const.X86_GRP_JUMP
+            ):
+                # long call
+                if insn.op_count(capstone.CS_OP_IMM) == 2:
+                    seg = insn.op_find(capstone.CS_OP_IMM, 1).imm
+                    off = insn.op_find(capstone.CS_OP_IMM, 2).imm
+                    target = SegOff(self.base.seg + seg, off)
+                    label = self.auto_label_for(target)
+                    return insn.size, insn.mnemonic, label
+                elif insn.group(capstone.x86_const.X86_GRP_BRANCH_RELATIVE):
+                    off = insn.op_find(capstone.CS_OP_IMM, 1).imm
+                    target = SegOff(addr.seg, off)
+                    label = self.auto_label_for(target)
+                    return insn.size, insn.mnemonic, label
             return insn.size, insn.mnemonic, insn.op_str
         return 1, "???", ""
 
@@ -204,3 +221,6 @@ class DOSExe(DisassemblerContext[SegOff]):
     def auto_label_for(self, addr: SegOff) -> str:
         self.add_auto_label(addr)
         return self.config.labels["ROM"][abs(addr)]
+
+    def get_type_annotation(self, addr: SegOff) -> TypeSpec | None:
+        return self.config.type_annotations["ROM"].get(abs(addr))

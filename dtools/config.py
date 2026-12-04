@@ -1,15 +1,17 @@
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, Callable, Literal, cast
 
 import yaml
 
 from dtools.labels import Labels
 from dtools.types import (
+    Struct,
     TypeFormatter,
     TypeSpec,
     WrapEnum,
     WrapFlags,
+    WrapStruct,
     resolve_type,
 )
 
@@ -103,8 +105,23 @@ def load_meta_config(base_dir: Path, meta: dict[str, Any]):
 class Config:
     meta: Meta
     labels: dict[str, Labels]
+    structs: dict[str, Struct]
     types: dict[str, TypeFormatter]
     type_annotations: dict[str, dict[int, TypeSpec]]
+
+
+def resolve_dos_addr_key(key: int | str):
+    if isinstance(key, str):
+        seg, off = [int(n, 16) for n in key.split(":")]
+        return seg * 16 + off
+    else:
+        return key
+
+
+addr_key_resolvers: dict[str, Callable[[int | str], int]] = {
+    "DOS": resolve_dos_addr_key,
+    "NES": int,
+}
 
 
 def load_yaml_config(path: Path):
@@ -117,6 +134,7 @@ def load_yaml_config(path: Path):
 
     base_dir = path.parent
     meta = load_meta_config(base_dir, config.get("meta", {}))
+    resolve_addr_key = addr_key_resolvers[meta.platform]
 
     labels = dict[str, dict[int, str]]()
     for scope, contents in cast(
@@ -124,14 +142,16 @@ def load_yaml_config(path: Path):
     ).items():
         labels[scope] = {}
         for key, value in contents.items():
-            # TODO this is way too DOS-specific
-            if isinstance(key, str):
-                seg, off = [int(n, 16) for n in key.split(":")]
-                labels[scope][seg * 16 + off] = value
-            else:
-                labels[scope][key] = value
+            labels[scope][resolve_addr_key(key)] = value
 
     types: dict[str, TypeFormatter] = {}
+
+    structs: dict[str, Struct] = {}
+    for name, fields in config.get("structs", {}).items():
+        s = Struct.from_yaml(name, fields)
+        structs[name] = s
+        types[name] = WrapStruct(s)
+
     for name, values in config.get("enums", {}).items():
         size = cast(int, values.get("$SIZE", 1))
         types[name] = WrapEnum(name, get_enum_values(values), size)
@@ -141,12 +161,13 @@ def load_yaml_config(path: Path):
 
     annotations: dict[str, dict[int, TypeSpec]] = {}
     for name, values in cast(
-        dict[str, dict[int, str]], config.get("annotations", {})
+        dict[str, dict[int | str, str]], config.get("annotations", {})
     ).items():
         annotations[name] = {
-            addr: resolve_type(value) for addr, value in values.items()
+            resolve_addr_key(addr): resolve_type(value)
+            for addr, value in values.items()
         }
 
     print(f"Read: {path}")
 
-    return Config(meta, labels, types, annotations)
+    return Config(meta, labels, structs, types, annotations)

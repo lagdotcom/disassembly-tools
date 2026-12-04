@@ -3,6 +3,7 @@ meta:
   platform: DOS
   base_img: C:\Program Files\GOG Galaxy\Games\Pool of Radiance\POOLRAD\STARTunp.EXE
   load_segment: 0x1000
+  printable: "1234567890qwertyuiopasdfghjklzxcvbnmQWERTYUIOPASDFGHJKLZXCVBNM *,.'?!-"
 labels:
   ROM:
     "1000:0006": Entry
@@ -14,4 +15,129 @@ labels:
     "1af8:00e2": FatalError
     "1af8:00e6": HandleInt23_Error
     "1af8:00e9": FatalError_2
+    "1c7c:4422": old_es
     "1c7c:8708": old_interrupt_handlers
+structs:
+  OverlayHeader:
+    - name: int_3f
+      type: h16
+    - name: workspace
+      type: h16
+    - name: offset
+      type: h32
+    - name: code_size
+      type: h16
+    - name: extra
+      type: h16
+    - name: entries
+      type: h16
+    - name: index
+      type: h16
+  OverlayEntry:
+    - name: int_3f
+      type: h16
+    - name: offset
+      type: h16
+    - name: segment
+      type: h8
+  Unknown_A:
+    - name: name
+      type: pstr8>6
+    - name: _a
+      type: h8:4
+    - name: _b
+      type: pstr8>9
+annotations:
+  ROM:
+    "1000:0000": pstr8
+    "1000:0151": pad:15
+    "1016:0000": OverlayHeader
+    "1016:0010": pad:16
+    "1016:0020": OverlayEntry:2
+    "1016:002a": pad:6
+    "1019:0000": OverlayHeader
+    "1019:0010": pad:16
+    "1019:0020": OverlayEntry:2
+    "1019:002a": pad:6
+    "101c:0000": OverlayHeader
+    "101c:0010": pad:16
+    "101c:0020": OverlayEntry:2
+    "101c:002a": pad:6
+    "101f:0000": OverlayHeader
+    "101f:0010": pad:16
+    "101f:0020": OverlayEntry:2
+    "101f:002a": pad:6
+    "1022:0000": OverlayHeader
+    "1022:0010": pad:16
+    "1022:0020": OverlayEntry:2
+    "1022:002a": pad:6
+    "1025:0000": OverlayHeader
+    "1025:0010": pad:16
+    "1025:0020": OverlayEntry:2
+    "1025:002a": pad:6
+    "1028:0000": OverlayHeader
+    "1028:0010": pad:16
+    "1028:0020": OverlayEntry:3
+    "1028:002f": pad
+    "102b:0000": OverlayHeader
+    "102b:0010": pad:16
+    "102b:0020": OverlayEntry:25
+    "102b:009d": pad:3
+    "1035:0000": OverlayHeader
+    "1035:0010": pad:16
+    "1035:0020": OverlayEntry:2
+    "1035:002a": pad:6
+    "1038:0000": OverlayHeader
+    "1038:0010": pad:16
+    "1038:0020": OverlayEntry:2
+    "1038:002a": pad:6
+    "103b:0000": OverlayHeader
+    "103b:0010": pad:16
+    "103b:0020": OverlayEntry:2
+    "103b:002a": pad:6
+    "103e:0000": OverlayHeader
+    "103e:0010": pad:16
+    "103e:0020": OverlayEntry:2
+    "103e:002a": pad:6
+    "1041:0000": OverlayHeader
+    "1041:0010": pad:16
+    "1041:0020": OverlayEntry:117
+    "1041:0269": pad:7
+    "1068:0000": OverlayHeader
+    "1068:0010": pad:16
+    "1068:0020": OverlayEntry:25
+    "1068:009d": pad:3
+    "1072:0000": OverlayHeader
+    "1072:0010": pad:16
+    "1072:0020": OverlayEntry:3
+    "1072:002f": pad
+    "1075:0000": OverlayHeader
+    "1075:0010": pad:16
+    "1075:0020": OverlayEntry:3
+    "1075:002f": pad
+    "1078:0000": OverlayHeader
+    "1078:0010": pad:16
+    "1078:0020": OverlayEntry:4
+    "1078:0034": pad:12
+    "107c:0000": OverlayHeader
+    "107c:0010": pad:16
+    "107c:0020": OverlayEntry:12
+    "107c:005c": pad:4
+    "1c7c:0000": h8:2
+    "1c7c:0002": Unknown_A:13
+    "1c7c:0113": h8:7
+    "1c7c:011a": pstr8>40:10
+    "1c7c:0342": pstr8>15:17
+    "1c7c:0452": h8:100{wrap=10}
+    "1c7c:04b6": pstr8>40:5
+    "1c7c:0583": h8
+    "1c7c:0584": pstr8>40:2
+    "1c7c:05d6": h8:26
+    "1c7c:05f0": pstr8>40:2
+    "1c7c:0642": h8
+    "1c7c:0643": pstr8>40
+    "1c7c:066c": h8
+    "1c7c:066d": pstr8>40
+    "1c7c:0696": h8
+    "1c7c:0697": pstr8>40
+    "1c7c:4422": h16

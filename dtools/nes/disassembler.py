@@ -5,7 +5,7 @@ from dtools.context import DisassemblerContext
 
 
 def disassemble_op(
-    ctx: DisassemblerContext, mpu: MPU, parser: AddressParser, pc: int
+    ctx: DisassemblerContext[int], mpu: MPU, parser: AddressParser, pc: int
 ) -> tuple[int, str, str]:
     instruction = mpu.ByteAt(pc)
     asm, addressing = mpu.disassemble[instruction]

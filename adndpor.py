@@ -35,18 +35,11 @@ def disassemble_nes(config: Config):
 
 def disassemble_dos(config: Config):
     exe = DOSExe(config)
-
-    out_dir = config.meta.base_dir / "disassembly"
-    start = exe.base.offset_by(exe.header.initial_ip)
-
-    out_file = open(out_dir / "temp.s", "w")
+    out_file = open(config.meta.base_dir / "disassembly" / "temp.s", "w")
 
     for n, s in enumerate(exe.sections):
         out_file.write(f"; SECTION {n} START\n")
-        if start in s:
-            exe.disassemble_section({}, s, start, out_file)
-        else:
-            exe.disassemble_section({}, s, s.start, out_file)
+        exe.disassemble_section({}, s, s.start, out_file)
         out_file.write("\n\n")
 
 

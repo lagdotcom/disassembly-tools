@@ -110,9 +110,6 @@ class NESRom(DisassemblerContext[int]):
         self.mpu = MPU()
         self.set_memory_map({})
 
-    def advance(self, addr: int, bytes: int) -> int:
-        return addr + bytes
-
     def fmt_byte(self, value: int):
         return self.mpu.BYTE_FORMAT % value
 
@@ -120,7 +117,7 @@ class NESRom(DisassemblerContext[int]):
         return self.mpu.ADDR_FORMAT % addr
 
     def set_pc(self, addr: int):
-        self.mpu.pc = addr
+        self.mpu.pc = abs(addr)
 
     def get_parser(self, mapped: dict[str, int]):
         all_labels = self.config.labels.get("RAM", {})
@@ -130,6 +127,9 @@ class NESRom(DisassemblerContext[int]):
                 self.config.labels.get(name, {}), base, len(bank)
             )
         return AddressParser(labels={v: k for k, v in all_labels.items()})
+
+    def resolve_raw_pointer(self, value: int) -> int:
+        return value
 
     def set_memory_map(self, mapped: dict[str, int]):
         self.memory_map = mapped
@@ -150,27 +150,27 @@ class NESRom(DisassemblerContext[int]):
     def byte_at(self, addr: int) -> int:
         return self.mpu.ByteAt(addr)
 
-    def get_bytes(self, addr: int, size: int):
+    def get_bytes(self, addr: int, size: int) -> list[int]:
         return self.mpu.memory[addr : addr + size]
 
-    def get_label(self, addr: int):
+    def get_label(self, addr: int) -> str | None:
         return self.parser.label_for(addr)
 
-    def add_auto_label(self, addr: int):
+    def add_auto_label(self, addr: int) -> None:
         if not self.parser.label_for(addr) and addr >= 0x8000:
             self.parser.labels["L" + self.mpu.ADDR_FORMAT % addr] = addr
 
-    def auto_label_for(self, addr: int):
+    def auto_label_for(self, addr: int) -> str:
         self.add_auto_label(addr)
         return self.parser.label_for(addr, "$" + self.mpu.ADDR_FORMAT % addr)
 
-    def get_mapped_bank(self, addr: int):
+    def get_mapped_bank(self, addr: int) -> str | None:
         for name, base in self.memory_map.items():
             end = base + len(self.banks[name])
             if addr >= base and addr < end:
                 return name
 
-    def get_type_annotation(self, addr: int):
+    def get_type_annotation(self, addr: int) -> TypeSpec | None:
         return self.resolved_annotations.get(addr)
 
     def disassemble_op(self, addr: int) -> tuple[int, str, str]:

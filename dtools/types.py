@@ -4,8 +4,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from dtools.tools import chunk_array
 
 if TYPE_CHECKING:
-    from dtools.context import DisassemblerContext
-
+    from dtools.context import AddrT, DisassemblerContext
 
 ByteOrder = Literal["big", "little"]
 
@@ -154,7 +153,7 @@ def resolve_type(ty: str):
     return TypeResolver(ty).resolve()
 
 
-size_ops = {1: ".byte", 2: ".word", 3: ".faraddr"}
+size_ops = {1: ".byte", 2: ".word", 3: ".faraddr", 4: ".long"}
 
 
 base_prefixes = {2: "%", 10: "", 16: "$"}
@@ -165,8 +164,8 @@ MAX_TERMINATOR_SCAN = 0x200
 
 
 def read_int(
-    ctx: "DisassemblerContext",
-    addr: int,
+    ctx: "DisassemblerContext[AddrT]",
+    addr: "AddrT",
     size: int,
     byte_order: ByteOrder,
     signed: bool = False,
@@ -177,7 +176,7 @@ def read_int(
 
 
 def resolve_count(
-    spec: TypeSpec, element_size: int, addr: int, ctx: "DisassemblerContext"
+    spec: TypeSpec, element_size: int, addr: "AddrT", ctx: "DisassemblerContext[AddrT]"
 ):
     if spec.count:
         return spec.count
@@ -196,10 +195,10 @@ def resolve_count(
 
 def emit_rows(
     spec: TypeSpec,
-    addr: int,
+    addr: "AddrT",
     element_size: int,
     tokens: list[str],
-    ctx: "DisassemblerContext",
+    ctx: "DisassemblerContext[AddrT]",
     op: str | None = None,
     default_wrap: int = 8,
 ):
@@ -211,21 +210,27 @@ def emit_rows(
 
 
 class TypeFormatter:
-    def process(self, spec: TypeSpec, addr: int, ctx: "DisassemblerContext") -> int:
-        raise NotImplementedError
+    def process(
+        self, spec: TypeSpec, addr: "AddrT", ctx: "DisassemblerContext[AddrT]"
+    ) -> int:
+        raise NotImplementedError(f"{self.__class__.__name__}.process")
 
-    def evaluate(self, spec: TypeSpec, addr: int, ctx: "DisassemblerContext") -> str:
-        raise NotImplementedError
+    def evaluate(
+        self, spec: TypeSpec, addr: "AddrT", ctx: "DisassemblerContext[AddrT]"
+    ) -> str:
+        raise NotImplementedError(f"{self.__class__.__name__}.evaluate")
 
 
 class ScalarType(TypeFormatter):
     size: int = 1
     signed: bool = False
 
-    def token(self, value: int, addr: int, ctx: "DisassemblerContext") -> str:
-        raise NotImplementedError
+    def token(
+        self, value: int, addr: "AddrT", ctx: "DisassemblerContext[AddrT]"
+    ) -> str:
+        raise NotImplementedError(f"{self.__class__.__name__}.token")
 
-    def process(self, spec: TypeSpec, addr: int, ctx: "DisassemblerContext"):
+    def process(self, spec: TypeSpec, addr: "AddrT", ctx: "DisassemblerContext[AddrT]"):
         byte_order = spec.byte_order or ctx.byte_order
         n = resolve_count(spec, self.size, addr, ctx)
         tokens = [
@@ -238,7 +243,9 @@ class ScalarType(TypeFormatter):
         ]
         return emit_rows(spec, addr, self.size, tokens, ctx)
 
-    def evaluate(self, spec: TypeSpec, addr: int, ctx: "DisassemblerContext"):
+    def evaluate(
+        self, spec: TypeSpec, addr: "AddrT", ctx: "DisassemblerContext[AddrT]"
+    ):
         byte_order = spec.byte_order or ctx.byte_order
         value = read_int(ctx, addr, self.size, byte_order, self.signed)
         return "#" + self.token(value, addr, ctx)
@@ -269,7 +276,7 @@ class Num(ScalarType):
     base: int = 10
     signed: bool = False
 
-    def token(self, value: int, addr: int, ctx: "DisassemblerContext"):
+    def token(self, value: int, addr: "AddrT", ctx: "DisassemblerContext[AddrT]"):
         width = base_widths[self.base] * self.size
         return base_prefixes[self.base] + int_to_base_string(value, self.base).rjust(
             width, "0"
@@ -280,12 +287,12 @@ class Num(ScalarType):
 class Ptr(ScalarType):
     size: int = 2
 
-    def token(self, value: int, addr: int, ctx: "DisassemblerContext"):
-        return ctx.auto_label_for(value)
+    def token(self, value: int, addr: "AddrT", ctx: "DisassemblerContext[AddrT]"):
+        return ctx.auto_label_for(ctx.resolve_raw_pointer(value))
 
 
 class LHTable(TypeFormatter):
-    def process(self, spec: TypeSpec, addr: int, ctx: "DisassemblerContext"):
+    def process(self, spec: TypeSpec, addr: "AddrT", ctx: "DisassemblerContext[AddrT]"):
         if not spec.count:
             raise Exception("lhtable without count")
 
@@ -293,14 +300,14 @@ class LHTable(TypeFormatter):
         lo_bytes = ctx.get_bytes(addr, spec.count)
         hi_bytes = ctx.get_bytes(lo_end, spec.count)
         addresses = [(hi_bytes[i] << 8) | lo_bytes[i] for i in range(spec.count)]
-        addr_names = [ctx.auto_label_for(a) for a in addresses]
+        addr_names = [ctx.auto_label_for(ctx.resolve_raw_pointer(a)) for a in addresses]
 
         size = emit_rows(spec, addr, 1, addr_names, ctx, ".lobytes")
         size += emit_rows(spec, lo_end, 1, addr_names, ctx, ".hibytes")
 
         if spec.sub_type is not None:
             for at in addresses:
-                bank = ctx.get_mapped_bank(at)
+                bank = ctx.get_mapped_bank(ctx.resolve_raw_pointer(at))
                 if bank is not None:
                     ctx.config.type_annotations.setdefault(bank, {}).setdefault(
                         at, spec.sub_type
@@ -317,13 +324,17 @@ class EnumLike(ScalarType):
 
 
 class WrapEnum(EnumLike):
-    def token(self, value: int, addr: int, ctx: "DisassemblerContext") -> str:
+    def token(
+        self, value: int, addr: "AddrT", ctx: "DisassemblerContext[AddrT]"
+    ) -> str:
         member = self.values.get(value)
         return f"{self.name}::{member}" if member else f"${value:x}"
 
 
 class WrapFlags(EnumLike):
-    def token(self, value: int, addr: int, ctx: "DisassemblerContext") -> str:
+    def token(
+        self, value: int, addr: "AddrT", ctx: "DisassemblerContext[AddrT]"
+    ) -> str:
         parts: list[str] = []
         remaining = value
         for flag, member in self.values.items():
@@ -338,16 +349,23 @@ class WrapFlags(EnumLike):
 
 
 class Str(TypeFormatter):
-    def process(self, spec: TypeSpec, addr: int, ctx: "DisassemblerContext"):
+    def process(self, spec: TypeSpec, addr: "AddrT", ctx: "DisassemblerContext[AddrT]"):
         n = resolve_count(spec, 1, addr, ctx)
-        raw = ctx.get_bytes(addr, n)
-        at = addr
-        for chunk in chunk_array(raw, spec.wrap or 48):
-            ctx.emit(at, ".byte", self.as_str(chunk, ctx))
-            at += len(chunk)
-        return n
+        return self.emit_string(spec, addr, ctx, ctx.get_bytes(addr, n))
 
-    def as_str(self, raw: list[int], ctx: "DisassemblerContext"):
+    def emit_string(
+        self,
+        spec: TypeSpec,
+        addr: "AddrT",
+        ctx: "DisassemblerContext[AddrT]",
+        raw: list[int],
+    ):
+        for chunk in chunk_array(raw, spec.wrap or 48):
+            ctx.emit(addr, ".byte", self.as_str(chunk, ctx))
+            addr += len(chunk)
+        return len(raw)
+
+    def as_str(self, raw: list[int], ctx: "DisassemblerContext[AddrT]"):
         quoted = ""
         parts: list[str] = []
         printable = ctx.config.meta.printable or default_printable
@@ -367,7 +385,7 @@ class Str(TypeFormatter):
 
 
 class Array(TypeFormatter):
-    def process(self, spec: TypeSpec, addr: int, ctx: "DisassemblerContext"):
+    def process(self, spec: TypeSpec, addr: "AddrT", ctx: "DisassemblerContext[AddrT]"):
         if spec.sub_type is None:
             raise Exception("Array with no sub_type")
         size = 0
@@ -380,12 +398,95 @@ class Array(TypeFormatter):
 
 
 class Padding(TypeFormatter):
-    def process(self, spec: TypeSpec, addr: int, ctx: "DisassemblerContext"):
+    def process(self, spec: TypeSpec, addr: "AddrT", ctx: "DisassemblerContext[AddrT]"):
         n = resolve_count(spec, 1, addr, ctx)
         raw = ctx.get_bytes(addr, n)
         if len(set(raw)) > 1:
             raise Exception(
-                f"invalid padding: ${addr:04x}-${addr + n - 1:04x} is not uniform"
+                f"invalid padding: ${addr:04x}-${addr + (n - 1):04x} is not uniform"
             )
         ctx.emit(addr, ".res", f"{n}, ${raw[0]:02x}")
         return n
+
+
+class PascalString(Str):
+    def __init__(self, length_size: int):
+        self.length_size = length_size
+
+    def process(self, spec: TypeSpec, addr: "AddrT", ctx: "DisassemblerContext[AddrT]"):
+        # TODO maybe if length_size = 1 -> .byte LEN, "..." ?
+        length = read_int(ctx, addr, self.length_size, ctx.byte_order)
+        ctx.emit(addr, size_ops[self.length_size], str(length), "string length")
+        addr += self.length_size
+        self.emit_string(spec, addr, ctx, ctx.get_bytes(addr, length))
+        addr += length
+        if spec.terminator is not None:
+            if spec.terminator < length:
+                raise ValueError(
+                    f"PascalString at {addr} was {length} bytes, over the limit of {spec.terminator}"
+                )
+            if spec.terminator > length:
+                pad_spec = TypeSpec("pad", count=spec.terminator - length)
+                length += Padding().process(pad_spec, addr, ctx)
+        length = spec.terminator or length  # for reserving space
+        return length + self.length_size
+
+
+@dataclass
+class StructField:
+    name: str
+    type: str
+
+
+@dataclass
+class ResolvedField:
+    name: str
+    type: str
+    spec: TypeSpec
+    fmt: TypeFormatter
+
+
+@dataclass
+class Struct:
+    name: str
+    fields: list[StructField]
+
+    @staticmethod
+    def from_yaml(s_name: str, data: list[dict[str, Any]]):
+        fields = list[StructField]()
+        for f in data:
+            if "name" not in f:
+                raise KeyError("field does not have name")
+            if "type" not in f:
+                raise KeyError("field does not have type")
+            fields.append(StructField(f["name"], f["type"]))
+        return Struct(s_name, fields)
+
+
+class WrapStruct(TypeFormatter):
+    def __init__(self, struct: Struct) -> None:
+        self.struct = struct
+        self.resolved = list[ResolvedField]()
+
+    def resolve_fields(self, ctx: "DisassemblerContext[AddrT]"):
+        if not self.resolved:
+            for f in self.struct.fields:
+                spec = TypeResolver(f.type).resolve()
+                fmt = ctx.resolve_type(spec)
+                self.resolved.append(ResolvedField(f.name, f.type, spec, fmt))
+        return self.resolved
+
+    def process(
+        self, spec: TypeSpec, addr: "AddrT", ctx: "DisassemblerContext[AddrT]"
+    ) -> int:
+        if spec.terminator is not None:
+            raise ValueError("struct array has terminator")
+        total = 0
+        for _ in range(spec.count):
+            # ctx.emit(addr, "", "", spec.name)
+            for f in self.resolve_fields(ctx):
+                # print(addr, f"{spec.name}[{i}].{f.name}: {f.fmt}")
+                size = f.fmt.process(f.spec, addr, ctx)
+                total += size
+                addr += size
+        return total
